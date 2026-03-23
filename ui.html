@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Variables Importer</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 12px;
+    color: #1e1e1e;
+    background: #fff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 100vh;
+  }
+
+  h2 {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1e1e1e;
+  }
+
+  /* Drop zone */
+  .drop-zone {
+    border: 2px dashed #d4d4d4;
+    border-radius: 8px;
+    padding: 28px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    position: relative;
+  }
+  .drop-zone:hover, .drop-zone.drag-over {
+    border-color: #18a0fb;
+    background: #f0f9ff;
+  }
+  .drop-zone input[type="file"] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+    width: 100%;
+    height: 100%;
+  }
+  .drop-zone .icon {
+    font-size: 28px;
+    margin-bottom: 8px;
+    display: block;
+  }
+  .drop-zone .label {
+    font-size: 12px;
+    color: #888;
+  }
+  .drop-zone .label strong { color: #18a0fb; }
+  .drop-zone .filename {
+    margin-top: 6px;
+    font-size: 11px;
+    color: #555;
+    font-style: italic;
+  }
+
+  /* Preview */
+  .preview {
+    background: #f7f7f7;
+    border: 1px solid #e8e8e8;
+    border-radius: 6px;
+    padding: 10px 12px;
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .preview.visible { display: flex; }
+  .preview-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .collection-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .collection-name {
+    font-weight: 600;
+    font-size: 12px;
+    color: #1e1e1e;
+  }
+  .collection-meta {
+    font-size: 11px;
+    color: #888;
+  }
+
+  /* Buttons */
+  .actions {
+    display: flex;
+    gap: 8px;
+  }
+  button {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    border: none;
+    transition: background 0.15s, opacity 0.15s;
+  }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-import {
+    background: #18a0fb;
+    color: #fff;
+  }
+  .btn-import:not(:disabled):hover { background: #0d8de3; }
+
+  .btn-close {
+    background: #f0f0f0;
+    color: #444;
+    flex: 0 0 auto;
+    padding: 8px 16px;
+  }
+  .btn-close:hover { background: #e0e0e0; }
+
+  /* Status */
+  .status {
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .status.visible { display: flex; }
+
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .status-badge.success { color: #1bc47d; }
+  .status-badge.error   { color: #f24822; }
+
+  .status-summary {
+    font-size: 11px;
+    color: #555;
+  }
+
+  .log-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 140px;
+    overflow-y: auto;
+  }
+  .log-list li {
+    font-size: 11px;
+    padding: 3px 6px;
+    border-radius: 4px;
+  }
+  .log-list li.warn { background: #fff8e6; color: #8a6100; }
+  .log-list li.err  { background: #fff0ee; color: #c0392b; }
+
+  /* Divider */
+  hr { border: none; border-top: 1px solid #eee; }
+</style>
+</head>
+<body>
+
+<h2>Variables Importer</h2>
+
+<div class="drop-zone" id="dropZone">
+  <input type="file" id="fileInput" accept=".json" />
+  <span class="icon">📂</span>
+  <div class="label"><strong>Choose a JSON file</strong> or drag it here</div>
+  <div class="filename" id="filename"></div>
+</div>
+
+<div class="preview" id="preview">
+  <div class="preview-title">Preview</div>
+  <div id="previewContent"></div>
+</div>
+
+<hr />
+
+<div class="actions">
+  <button class="btn-import" id="importBtn" disabled>Import Variables</button>
+  <button class="btn-close" id="closeBtn">Close</button>
+</div>
+
+<div class="status" id="status"></div>
+
+<script>
+  let parsedData = null;
+
+  const fileInput    = document.getElementById("fileInput");
+  const dropZone     = document.getElementById("dropZone");
+  const filenameEl   = document.getElementById("filename");
+  const preview      = document.getElementById("preview");
+  const previewContent = document.getElementById("previewContent");
+  const importBtn    = document.getElementById("importBtn");
+  const closeBtn     = document.getElementById("closeBtn");
+  const statusEl     = document.getElementById("status");
+
+  // ── Drag-and-drop ──────────────────────────────────────────────────────────
+  dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("drag-over"); });
+  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+  dropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.classList.remove("drag-over");
+    const file = e.dataTransfer.files[0];
+    if (file) handleFile(file);
+  });
+
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files[0]) handleFile(fileInput.files[0]);
+  });
+
+  // ── File handling ──────────────────────────────────────────────────────────
+  function handleFile(file) {
+    filenameEl.textContent = file.name;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        parsedData = JSON.parse(e.target.result);
+        showPreview(parsedData);
+        importBtn.disabled = false;
+        clearStatus();
+      } catch (err) {
+        parsedData = null;
+        importBtn.disabled = true;
+        showError("Invalid JSON: " + err.message);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function showPreview(data) {
+    const collections = data.collections || [];
+    if (collections.length === 0) {
+      previewContent.innerHTML = '<span style="color:#888">No collections found.</span>';
+    } else {
+      previewContent.innerHTML = collections.map((col) => {
+        const modes = (col.modes || ["Value"]).join(", ");
+        const varCount = (col.variables || []).length;
+        return `
+          <div class="collection-row">
+            <span class="collection-name">${escHtml(col.name || "(unnamed)")}</span>
+            <span class="collection-meta">${varCount} variable${varCount !== 1 ? "s" : ""} &middot; modes: ${escHtml(modes)}</span>
+          </div>`;
+      }).join('<hr style="margin:4px 0;border-color:#e8e8e8"/>');
+    }
+    preview.classList.add("visible");
+  }
+
+  // ── Import ─────────────────────────────────────────────────────────────────
+  importBtn.addEventListener("click", () => {
+    if (!parsedData) return;
+    importBtn.disabled = true;
+    importBtn.textContent = "Importing…";
+    clearStatus();
+    parent.postMessage({ pluginMessage: { type: "import", data: parsedData } }, "*");
+  });
+
+  closeBtn.addEventListener("click", () => {
+    parent.postMessage({ pluginMessage: { type: "close" } }, "*");
+  });
+
+  // ── Messages from plugin code ──────────────────────────────────────────────
+  window.onmessage = (event) => {
+    const msg = event.data.pluginMessage;
+    if (!msg || msg.type !== "result") return;
+
+    importBtn.disabled = false;
+    importBtn.textContent = "Import Variables";
+
+    if (msg.success) {
+      showResult(msg);
+    } else {
+      showError((msg.errors || []).join("\n") || "Import failed.");
+    }
+  };
+
+  // ── Status helpers ─────────────────────────────────────────────────────────
+  function clearStatus() {
+    statusEl.innerHTML = "";
+    statusEl.classList.remove("visible");
+  }
+
+  function showResult({ created, updated, warnings, errors }) {
+    const lines = [];
+    lines.push(`<div class="status-badge success">✓ Import complete</div>`);
+    lines.push(`<div class="status-summary">${created} created &nbsp;·&nbsp; ${updated} updated</div>`);
+
+    const items = [];
+    (errors || []).forEach((e) => items.push(`<li class="err">⚠ ${escHtml(e)}</li>`));
+    (warnings || []).forEach((w) => items.push(`<li class="warn">• ${escHtml(w)}</li>`));
+    if (items.length) lines.push(`<ul class="log-list">${items.join("")}</ul>`);
+
+    statusEl.innerHTML = lines.join("");
+    statusEl.classList.add("visible");
+  }
+
+  function showError(msg) {
+    statusEl.innerHTML = `
+      <div class="status-badge error">✕ Error</div>
+      <div class="status-summary">${escHtml(msg)}</div>`;
+    statusEl.classList.add("visible");
+  }
+
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+</script>
+</body>
+</html>
