@@ -2,10 +2,10 @@
 
 figma.showUI(__html__, { width: 480, height: 560, title: "Variables Importer" });
 
-figma.ui.onmessage = function (msg) {
+figma.ui.onmessage = async function (msg) {
   if (msg.type === "import") {
     try {
-      var result = importVariables(msg.data);
+      var result = await importVariables(msg.data);
       figma.ui.postMessage({ type: "result", success: true,
         created: result.created, updated: result.updated,
         warnings: result.warnings, errors: result.errors });
@@ -59,7 +59,7 @@ function isAlias(value) {
 
 // ─── Main import ──────────────────────────────────────────────────────────────
 
-function importVariables(data) {
+async function importVariables(data) {
   var warnings = [];
   var errors = [];
   var created = 0;
@@ -210,6 +210,27 @@ function importVariables(data) {
     }
   }
 
+  // Build a name → library variable map for cross-library alias resolution
+  var libraryVarByName = {};
+  try {
+    var libCollections = await figma.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
+    for (var lci = 0; lci < libCollections.length; lci++) {
+      var libVars = await figma.teamLibrary.getVariablesInLibraryCollectionAsync(libCollections[lci].key);
+      for (var lvi = 0; lvi < libVars.length; lvi++) {
+        var lv = libVars[lvi];
+        libraryVarByName[lv.name] = lv;
+        // Also index by last two path segments for fuzzy matching
+        var lvParts = lv.name.split("/");
+        if (lvParts.length > 1) {
+          var shortKey = lvParts.slice(-2).join("/");
+          if (!libraryVarByName[shortKey]) libraryVarByName[shortKey] = lv;
+        }
+      }
+    }
+  } catch (_) {
+    // teamLibrary API not available or no connected libraries — skip
+  }
+
   // Pass 2: resolve aliases
   for (var c2 = 0; c2 < data.collections.length; c2++) {
     var colDef2 = data.collections[c2];
@@ -253,6 +274,17 @@ function importVariables(data) {
         var path = rawValue2.slice(1, -1);
         var parts = path.split("/");
         var target = varMap[path] || varMap[parts.slice(-2).join("/")] || varMap[parts[parts.length - 1]];
+        if (!target) {
+          // Try importing from a connected library
+          var libVar = libraryVarByName[path]
+            || libraryVarByName[parts.slice(-2).join("/")]
+            || libraryVarByName[parts[parts.length - 1]];
+          if (libVar) {
+            try {
+              target = await figma.variables.importVariableByKeyAsync(libVar.key);
+            } catch (_) {}
+          }
+        }
         if (!target) {
           warnings.push("Alias '" + rawValue2 + "' in '" + varDef2.name + "' could not be resolved, skipping.");
           continue;
